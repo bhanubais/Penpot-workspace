@@ -80,10 +80,44 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --surface-subtle: var(--surface-subtle-light);
+  --border: var(--border-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --brand: var(--brand-light);
+  --brand-hover: var(--brand-hover-light);
+  --brand-text: var(--brand-text-light);
+  --warn-bg: var(--warn-bg-light);
+  --warn-border: var(--warn-border-light);
+  --error-bg: var(--error-bg-light);
+  --error-border: var(--error-border-light);
+  --success-bg: var(--success-bg-light);
+  --success-text: var(--success-text-light);
+  --scrollbar-track: #e4e4e7;
+  --scrollbar-thumb: #71717a;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --bg: var(--bg-dark);
+  --surface: var(--surface-dark);
+  --surface-subtle: var(--surface-subtle-dark);
+  --border: var(--border-dark);
+  --text: var(--text-dark);
+  --muted: var(--muted-dark);
+  --brand: var(--brand-dark);
+  --brand-hover: var(--brand-hover-dark);
+  --brand-text: var(--brand-text-dark);
+  --warn-bg: var(--warn-bg-dark);
+  --warn-border: var(--warn-border-dark);
+  --error-bg: var(--error-bg-dark);
+  --error-border: var(--error-border-dark);
+  --success-bg: var(--success-bg-dark);
+  --success-text: var(--success-text-dark);
+  --scrollbar-track: #222;
+  --scrollbar-thumb: #8a8a8a;
 }
 
 @supports (color: light-dark(white, black)) {

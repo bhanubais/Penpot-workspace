@@ -226,9 +226,17 @@ certutil -addstore -f "ROOT" "G:\penpot\caddy-root.crt"
 ### Daily Controls & Moving to the Cloud
 
 #### Daily WSL / Docker Controls
-* **Stop containers cleanly:** `docker compose -p penpot down`
+* **Start Penpot (keep terminal open while using `https://penpot.local`):**
+  > Why: Windows automatically suspends a WSL2 distro ~8 seconds after its last active `wsl.exe` session exits, which stops Docker and Penpot if you run `up -d` in a one-shot `wsl -d penpot -- bash -c ...` command. Keeping an open session prevents WSL from shutting down.
+  ```powershell
+  wsl -d penpot -- bash -c "cd /mnt/g/penpot && docker compose -p penpot up -d && echo 'Penpot running at https://penpot.local (keep this window open)' && exec sleep infinity"
+  ```
+* **Or start Penpot detached in the background (no terminal window needed):**
+  ```powershell
+  Start-Process -WindowStyle Hidden wsl.exe -ArgumentList '-d', 'penpot', '--', 'bash', '-c', 'cd /mnt/g/penpot && docker compose -p penpot up -d && exec sleep infinity'
+  ```
+* **Stop containers cleanly:** `wsl -d penpot -- bash -c "cd /mnt/g/penpot && docker compose -p penpot down"`
 * **Free all WSL2 RAM when done:** `wsl -t penpot` (PowerShell)
-* **Start again later:** `wsl -d penpot -- bash -c "cd /mnt/g/penpot && docker compose -p penpot up -d"`
 
 #### Moving to a Cloud Server
 1. Point your domain's DNS `A` record (e.g., `penpot.yourdomain.com`) to your server IP.

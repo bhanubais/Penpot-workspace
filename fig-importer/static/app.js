@@ -40,14 +40,17 @@
   let stageTimer = null;
 
   function applyTheme(theme) {
-    if (theme === "dark" || theme === "light") {
-      document.documentElement.setAttribute("data-theme", theme);
+    if (theme === "dark" || theme === "default") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    } else if (theme === "light") {
+      document.documentElement.setAttribute("data-theme", "light");
     }
   }
 
-  // Apply initial ?theme= from Penpot plugin iframe query parameters.
-  const queryTheme = new URLSearchParams(window.location.search).get("theme");
-  applyTheme(queryTheme);
+  // Apply initial ?theme= from Penpot plugin iframe search or hash query parameters.
+  const searchTheme = new URLSearchParams(window.location.search).get("theme");
+  const hashQuery = window.location.hash.includes("?") ? window.location.hash.split("?")[1] : "";
+  applyTheme(searchTheme || new URLSearchParams(hashQuery).get("theme"));
 
   window.addEventListener("message", (event) => {
     const msg = event.data;
@@ -295,9 +298,9 @@
   function renderResult(data, mode) {
     const report = data.report || {};
     const counts = report.counts || {};
-    const warnings = Array.isArray(report.warnings) ? report.warnings : [];
-    const unsupported = Array.isArray(report.unsupported) ? report.unsupported : [];
-    const errors = Array.isArray(report.errors) ? report.errors : [];
+    const events = Array.isArray(report.events) ? report.events : [];
+    const errors = events.filter((e) => e && e.severity === "error");
+    const warnings = events.filter((e) => e && e.severity === "warning");
 
     resultCard.hidden = false;
     if (mode === "import" && data.fileId && data.projectId) {
@@ -317,39 +320,44 @@
       liveStatus.textContent = `Checked ${resultTitle.textContent}.`;
     }
 
+    const skippedOrFailed = (counts.skipped ?? 0) + (counts.unsupported ?? 0) + (counts.failed ?? 0);
     document.getElementById("metric-converted").textContent = String(counts.converted ?? 0);
+    document.getElementById("metric-approximated").textContent = String(counts.approximated ?? 0);
     document.getElementById("metric-detected").textContent = String(counts.detected ?? 0);
-    document.getElementById("metric-skipped").textContent = String(counts.skipped ?? 0);
-    document.getElementById("metric-unsupported").textContent = String(counts.unsupported ?? 0);
+    document.getElementById("metric-skipped").textContent = String(skippedOrFailed);
     document.getElementById("metric-duration").textContent = `${report.durationMs ?? 0} ms`;
     document.getElementById("metric-size").textContent = formatBytes(data.penpotBytes || 0);
 
     reportList.textContent = "";
-    const appendEntries = (items, kindClass, label) => {
-      for (const entry of items) {
-        const li = document.createElement("li");
-        li.className = kindClass;
-        if (typeof entry === "string") {
-          li.textContent = `${label}: ${entry}`;
-        } else if (entry && typeof entry === "object") {
-          const text = entry.message || entry.reason || entry.feature || entry.code || JSON.stringify(entry);
-          const node = entry.nodeName || entry.nodeId ? ` (${entry.nodeName || entry.nodeId})` : "";
-          li.textContent = `${label}: ${text}${node}`;
-        }
-        reportList.appendChild(li);
-      }
-    };
+    const MAX_DISPLAYED_NOTES = 80;
+    const allNotes = [
+      ...errors.map((entry) => ({ entry, kindClass: "report-item-error", label: "Error" })),
+      ...warnings.map((entry) => ({ entry, kindClass: "report-item-warn", label: "Warning" })),
+    ];
 
-    appendEntries(errors, "report-item-error", "Error");
-    appendEntries(warnings, "report-item-warn", "Warning");
-    appendEntries(unsupported, "report-item-warn", "Unsupported");
+    for (const { entry, kindClass, label } of allNotes.slice(0, MAX_DISPLAYED_NOTES)) {
+      const li = document.createElement("li");
+      li.className = kindClass;
+      const desc = entry.description || entry.message || entry.code || "Notice";
+      const reason = entry.reason ? ` — ${entry.reason}` : "";
+      const target = entry.element && entry.element.name ? ` [${entry.element.name}]` : "";
+      li.textContent = `${label}: ${desc}${reason}${target}`;
+      reportList.appendChild(li);
+    }
 
-    const noteCount = reportList.children.length;
+    if (allNotes.length > MAX_DISPLAYED_NOTES) {
+      const li = document.createElement("li");
+      li.className = "hint";
+      li.textContent = `…and ${allNotes.length - MAX_DISPLAYED_NOTES} more notices.`;
+      reportList.appendChild(li);
+    }
+
+    const noteCount = allNotes.length;
     reportSummary.textContent =
       noteCount > 0
-        ? `View detailed notes & warnings (${noteCount})`
+        ? `View warnings & errors (${noteCount})`
         : "No warnings or unsupported features reported";
-    reportDetails.open = noteCount > 0;
+    reportDetails.open = errors.length > 0 || (noteCount > 0 && noteCount <= 12);
   }
 
   async function submitAction(mode) {
