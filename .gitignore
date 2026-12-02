@@ -1,0 +1,41 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Generated TLS certificates & keys
+caddy-root.crt
+*.crt
+*.pem
+*.key
+
+# Private design files & archives (remove or negate if adding public test fixtures)
+*.fig
+*.penpot
+*.zip
+
+# Docker / local runtime data & logs
+*.log
+tmp/
+temp/
+data/
+
+# Rust (upcoming converter sidecar)
+target/
+**/*.rs.bk
+
+# Node / Vite / TypeScript (upcoming Penpot plugin UI)
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+.eslintcache
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

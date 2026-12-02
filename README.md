@@ -1,0 +1,242 @@
+# Penpot Self-Hosted Workspace
+
+Self-hosted Penpot setup running on **WSL2 (Ubuntu 26.04)** with **Docker Engine + Compose**, a **Caddy HTTPS reverse proxy**, **WASM/WebGL rendering (`render-wasm`)**, and **Desktop PWA** support.
+
+---
+
+## Setup
+
+### Step 1: Update WSL & Install an Isolated Linux Distro (PowerShell)
+
+1. Update WSL to the latest release:
+```powershell
+wsl --update
+```
+
+2. Install **Ubuntu 26.04 LTS** under a dedicated name (`penpot`) so any existing WSL distribution (such as `Debian`) stays untouched:
+```powershell
+wsl --install Ubuntu-26.04 --name penpot
+```
+When it launches, create a Unix **username** and **password** (used for `sudo`).
+
+3. *(Optional)* Keep your original distro as the default WSL distro:
+```powershell
+wsl --list --verbose
+wsl --set-default Debian
+```
+
+---
+
+### Step 2: Update Ubuntu, Bash Tools, and Verify `systemd` (inside `penpot` WSL)
+
+Open your `penpot` distro:
+```powershell
+wsl -d penpot
+```
+
+1. Update package lists, upgrade all OS/bash tools, and install prerequisites (`util-linux-extra` provides `newgrp` on minimal Ubuntu images):
+```bash
+sudo apt update && sudo apt full-upgrade -y
+sudo apt install -y ca-certificates curl util-linux-extra
+```
+
+2. Verify `systemd` is PID 1 (required so `dockerd` runs as a service):
+```bash
+ps -p 1 -o comm=
+cat /etc/wsl.conf
+```
+You should see `systemd` and `[boot]` -> `systemd=true`.  
+*(If not, add `[boot]` and `systemd=true` to `/etc/wsl.conf`, exit WSL, run `wsl --terminate penpot` in PowerShell, and re-enter with `wsl -d penpot`.)*
+
+---
+
+### Step 3: Install Docker Engine + Compose Plugin (Ubuntu 26.04 `resolute`)
+
+1. Remove any conflicting unofficial/distro container packages (if present):
+```bash
+dpkg --get-selections docker.io docker-compose docker-compose-v2 docker-doc docker-buildx podman-docker containerd runc 2>/dev/null | cut -f1 | xargs -r sudo apt remove -y
+```
+
+2. Download Docker's official GPG signing key and make it readable by `apt`:
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+```
+
+3. Add Docker's official repository using the modern DEB822 `.sources` format (resolve variables first so `apt` sees literal values):
+```bash
+CODENAME=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+ARCH=$(dpkg --print-architecture)
+sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $CODENAME
+Components: stable
+Architectures: $ARCH
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+```
+
+4. Verify `/etc/apt/sources.list.d/docker.sources` contains literal values (e.g., `Suites: resolute` and `Architectures: amd64`):
+```bash
+cat /etc/apt/sources.list.d/docker.sources
+```
+
+5. Install Docker Engine, containerd, Buildx, and Docker Compose:
+```bash
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+6. Allow running `docker` without `sudo` and verify versions:
+```bash
+sudo usermod -aG docker $USER
+newgrp docker
+docker version
+docker compose version
+```
+
+---
+
+### Step 4: Download & Configure Penpot (`docker-compose.yaml`)
+
+1. Create/enter your project folder (`G:\penpot` -> `/mnt/g/penpot`) and download Penpot's official Compose file:
+```bash
+mkdir -p /mnt/g/penpot
+cd /mnt/g/penpot
+curl -o docker-compose.yaml https://raw.githubusercontent.com/penpot/penpot/main/docker/images/docker-compose.yaml
+```
+
+2. Generate a random `PENPOT_SECRET_KEY`:
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(64))"
+```
+
+3. Edit `docker-compose.yaml`:
+   * **Secret key (`x-secret-key`):** Replace `change-this-insecure-key` with the generated key above.
+   * **Public URI (`x-uri`):** Change `http://localhost:9001` to:
+     ```yaml
+     PENPOT_PUBLIC_URI: https://penpot.local
+     ```
+   * **Feature flags (`x-flags`):** Keep the existing defaults, remove `disable-secure-session-cookies` (since we serve over HTTPS), and add the WASM renderer flags:
+     ```yaml
+     PENPOT_FLAGS: disable-email-verification enable-smtp enable-prepl-server enable-feature-render-wasm enable-render-switch enable-mcp
+     ```
+     * `enable-feature-render-wasm`: enables the Rust/Skia WebGL/WASM canvas renderer.
+     * `enable-render-switch`: exposes the SVG / WASM toggle under **Settings > General** (note: defaults per user to SVG until toggled, or use `&wasm=true` in the URL).
+   * **Hide direct HTTP port (`penpot-frontend`):** Comment out `9001:8080` so all traffic enters through Caddy over HTTPS:
+     ```yaml
+     # ports:
+     #   - 9001:8080
+     ```
+
+---
+
+### Step 5: Add Caddy Reverse Proxy (`Caddyfile` + `docker-compose.override.yaml`)
+
+Run inside `/mnt/g/penpot` in WSL (ensures clean Linux `LF` line endings):
+
+1. Create `Caddyfile`:
+```bash
+cat <<'EOF' > /mnt/g/penpot/Caddyfile
+penpot.local {
+    tls internal
+    encode zstd gzip
+    reverse_proxy penpot-frontend:8080
+}
+EOF
+```
+
+2. Create `docker-compose.override.yaml`:
+```bash
+cat <<'EOF' > /mnt/g/penpot/docker-compose.override.yaml
+volumes:
+  caddy_data:
+  caddy_config:
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    depends_on:
+      - penpot-frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - penpot
+EOF
+```
+
+3. Verify Docker Compose merges both files cleanly:
+```bash
+docker compose -p penpot config --services
+```
+
+---
+
+### Step 6: Start Penpot, Map Local Domain, & Trust HTTPS Certificate
+
+1. Pull images and start all containers (inside `penpot` WSL in `/mnt/g/penpot`):
+```bash
+docker compose -p penpot up -d
+```
+
+2. Monitor startup and wait until containers are healthy:
+```bash
+docker compose -p penpot ps
+docker compose -p penpot logs -f penpot-backend penpot-frontend caddy
+```
+*(Press `Ctrl+C` to exit `logs -f`.)*
+
+3. Export Caddy's local root CA certificate:
+```bash
+docker compose -p penpot cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
+```
+
+4. In **Windows PowerShell (Run as Administrator)**, map `penpot.local` and trust Caddy's local root certificate:
+```powershell
+Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`n127.0.0.1 penpot.local"
+certutil -addstore -f "ROOT" "G:\penpot\caddy-root.crt"
+```
+
+---
+
+### Step 7: Registration, Local Email (Mailpit), Browser Notes, & PWA
+
+1. **Open Penpot:** Visit **`https://penpot.local`** in Chrome or Edge and confirm there is a trusted HTTPS padlock (no certificate warning).
+2. **Browser Extension Conflict Note:** Penpot's plugin runtime uses SES (`Secure ECMAScript`) lockdown. Aggressive DOM/prototype-injecting extensions (such as **QuillBot** or similar writing/AI assistants) can crash Penpot into a blank white page during startup. If you see a white screen, open `chrome://extensions`, click **Details** on the conflicting extension, and restrict **Site access** from *"On all sites"* to *"On specific sites"* / *"On click"* (excluding `penpot.local`), then hard-reload (`Ctrl+Shift+R`).
+3. **Register Using a Local Email (No Real Mailbox Needed):**
+   * Click **Create an account** and enter any made-up local email such as `bhanu@penpot.local` or `admin@penpot.local`.
+   * You do **not** need to create a mailbox anywhere first: `penpot-backend` routes all outgoing mail to the local **`penpot-mailpit`** container (`penpot-mailpit:1025`), which acts as a catch-all inbox.
+   * Because `disable-email-verification` is set in `PENPOT_FLAGS`, you can sign in immediately without verifying your email.
+   * Whenever you test **Forgot password?** or **team invitations**, open **`http://localhost:8025`** to view every captured email in the Mailpit web UI.
+4. **Enable the WASM Renderer:**
+   * Open a design file and enable the WASM renderer under **Settings > General** (when `enable-render-switch` is enabled), or append `&wasm=true` to the workspace URL.
+5. **Install as a Desktop PWA:**
+   * Click the **Install App** icon in Chrome/Edge's address bar to run Penpot in its own standalone window.
+
+---
+
+### Daily Controls & Moving to the Cloud
+
+#### Daily WSL / Docker Controls
+* **Stop containers cleanly:** `docker compose -p penpot down`
+* **Free all WSL2 RAM when done:** `wsl -t penpot` (PowerShell)
+* **Start again later:** `wsl -d penpot -- bash -c "cd /mnt/g/penpot && docker compose -p penpot up -d"`
+
+#### Moving to a Cloud Server
+1. Point your domain's DNS `A` record (e.g., `penpot.yourdomain.com`) to your server IP.
+2. In `Caddyfile`, replace `penpot.local` with `penpot.yourdomain.com` and **remove `tls internal`** so Caddy fetches and renews real Let's Encrypt certificates automatically.
+3. In `docker-compose.yaml`:
+   * Update `PENPOT_PUBLIC_URI` to `https://penpot.yourdomain.com`.
+   * Replace `penpot-mailpit` SMTP settings with a real SMTP provider and remove `disable-email-verification` (and optionally add `disable-registration` once your accounts exist).
+4. Recreate containers so the frontend picks up the new public URI:
+   ```bash
+   docker compose -p penpot up -d --force-recreate
+   ```

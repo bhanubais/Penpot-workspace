@@ -1,0 +1,6 @@
+penpot.local {
+	tls internal
+	encode zstd gzip
+	reverse_proxy penpot-frontend:8080
+}
+
