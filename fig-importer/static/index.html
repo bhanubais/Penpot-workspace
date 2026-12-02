@@ -10,159 +10,237 @@
     <script src="/fig-importer/app.js" defer></script>
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <img src="/fig-importer/icon.svg" alt="" width="32" height="32" class="brand-icon">
-        <div>
-          <h1>Figma Importer</h1>
-          <p class="subtitle">Import <code>.fig</code> files directly into Penpot</p>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-frame">
+            <img src="/fig-importer/icon.svg" alt="" width="38" height="38" class="brand-icon">
+          </span>
+          <div class="brand-copy">
+            <h1>Figma Importer</h1>
+            <p class="subtitle">Import <code>.fig</code> files into Penpot</p>
+          </div>
         </div>
-      </div>
-      <div class="header-actions">
-        <span id="session-badge" class="badge badge-neutral">Checking session…</span>
-        <button type="button" id="refresh-projects-btn" class="btn-ghost" title="Reload projects">
-          Refresh
-        </button>
-      </div>
-    </header>
-
-    <main class="container">
-      <section id="auth-banner" class="card banner-warning" hidden>
-        <h2>Sign in to Penpot required</h2>
-        <p>
-          Open Penpot in this browser and sign in to your account so projects can be loaded.
-          Dry-run compatibility checks still work without signing in.
-        </p>
-        <div class="banner-actions">
-          <a href="/" target="_blank" rel="noopener noreferrer" class="btn-secondary">Open Penpot</a>
-          <button type="button" id="retry-auth-btn" class="btn-primary">Retry Session</button>
-        </div>
-      </section>
-
-      <form id="import-form" class="card form-card" novalidate>
-        <div id="dropzone" class="dropzone">
-          <input
-            type="file"
-            id="fig-file"
-            name="file"
-            accept=".fig"
-            class="visually-hidden"
-            aria-describedby="file-hint file-error"
-            required
+        <div class="header-actions">
+          <span id="session-badge" class="badge badge-neutral">
+            <span class="badge-dot" aria-hidden="true"></span>
+            <span id="session-badge-text">Checking session…</span>
+          </span>
+          <button
+            type="button"
+            id="refresh-projects-btn"
+            class="btn-icon"
+            aria-label="Reload Penpot projects"
+            title="Reload Penpot projects"
           >
-          <div class="dropzone-body">
-            <svg aria-hidden="true" viewBox="0 0 24 24" class="dropzone-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 16V4"/>
-              <path d="m7 9 5-5 5 5"/>
-              <path d="M20 16v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"/>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
             </svg>
-            <p class="dropzone-title">Drop a <code>.fig</code> file here</p>
-            <p id="file-hint" class="hint">
-              Export from Figma via <strong>File → Save local copy…</strong> (up to 512 MB)
-            </p>
-            <label for="fig-file" class="btn-secondary dropzone-btn">Choose .fig file</label>
-            <p id="selected-file" class="selected-file" hidden></p>
-          </div>
+          </button>
         </div>
-        <p id="file-error" class="field-error" hidden></p>
+      </header>
 
-        <div class="field">
-          <label for="project-id">Target Penpot project <span aria-hidden="true">*</span></label>
-          <select id="project-id" name="projectId" aria-describedby="project-hint project-error" required>
-            <option value="">Loading projects…</option>
-          </select>
-          <span id="project-hint" class="hint">Choose which team and project will receive the imported file.</span>
-          <span id="project-error" class="field-error" hidden></span>
-        </div>
-
-        <div class="field">
-          <label for="file-name">Penpot file name</label>
-          <input
-            type="text"
-            id="file-name"
-            name="fileName"
-            maxlength="250"
-            autocomplete="off"
-            autocorrect="off"
-            autocapitalize="none"
-            spellcheck="false"
-            aria-describedby="name-hint"
-            placeholder="Derived from .fig filename"
-          >
-          <span id="name-hint" class="hint">Optional override (up to 250 characters).</span>
-        </div>
-
-        <div class="checkbox-row">
-          <input type="checkbox" id="keep-tokens" name="keepTokenBindings" checked>
-          <label for="keep-tokens">Preserve variable &amp; design token bindings</label>
-        </div>
-
-        <div class="actions">
-          <button type="submit" id="import-btn" class="btn-primary">Import to Penpot</button>
-          <button type="button" id="check-btn" class="btn-secondary">Check Compatibility</button>
-        </div>
-      </form>
-
-      <section id="progress-panel" class="card progress-card" hidden>
-        <div class="progress-header">
-          <span id="stage-label" class="stage-label">Preparing…</span>
-          <span id="stage-step" class="stage-step">Step 1 of 3</span>
-        </div>
-        <progress id="import-progress" max="100" aria-labelledby="stage-label"></progress>
-        <ol class="stages">
-          <li data-stage="parse">Parse &amp; decode Figma binary</li>
-          <li data-stage="convert">Convert nodes &amp; validate .penpot v3</li>
-          <li data-stage="upload">Import into Penpot project</li>
-        </ol>
-      </section>
-
-      <div id="live-status" class="visually-hidden" role="status" aria-live="polite"></div>
-      <div id="error-alert" class="card banner-error" role="alert" hidden></div>
-
-      <section id="result-card" class="card result-card" hidden>
-        <div class="result-header">
-          <div>
-            <span id="result-badge" class="badge badge-success">Imported</span>
-            <h2 id="result-title">Conversion Report</h2>
-            <p id="result-meta" class="hint"></p>
+      <main class="main">
+        <section id="auth-banner" class="surface banner-warn" hidden>
+          <h2>Sign in to Penpot first</h2>
+          <p>
+            Sign in to your Penpot account in this browser so your projects can be loaded.
+            Compatibility checks still work without signing in.
+          </p>
+          <div class="banner-actions">
+            <a href="/" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Open Penpot</a>
+            <button type="button" id="retry-auth-btn" class="btn btn-primary">Retry connection</button>
           </div>
-          <a id="open-file-link" href="/" target="_blank" rel="noopener noreferrer" class="btn-primary" hidden>
-            Open in Penpot
-          </a>
-        </div>
+        </section>
 
-        <dl class="metrics">
-          <div class="metric">
-            <dt>Converted</dt>
-            <dd id="metric-converted">0</dd>
-          </div>
-          <div class="metric">
-            <dt>Approximated</dt>
-            <dd id="metric-approximated">0</dd>
-          </div>
-          <div class="metric">
-            <dt>Detected</dt>
-            <dd id="metric-detected">0</dd>
-          </div>
-          <div class="metric">
-            <dt>Skipped / Failed</dt>
-            <dd id="metric-skipped">0</dd>
-          </div>
-          <div class="metric">
-            <dt>Duration</dt>
-            <dd id="metric-duration">0 ms</dd>
-          </div>
-          <div class="metric">
-            <dt>Archive Size</dt>
-            <dd id="metric-size">0 KB</dd>
-          </div>
-        </dl>
+        <form id="import-form" class="surface form-surface" novalidate>
+          <div class="field-group">
+            <div id="dropzone" class="dropzone">
+              <input
+                type="file"
+                id="fig-file"
+                name="file"
+                accept=".fig"
+                hidden
+              >
 
-        <details id="report-details" class="report-details">
-          <summary id="report-summary">View detailed notes &amp; warnings</summary>
-          <ul id="report-list" class="report-list"></ul>
-        </details>
-      </section>
-    </main>
+              <div id="dropzone-empty" class="dropzone-empty">
+                <div class="dropzone-glyph" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 15V4"/>
+                    <path d="m7.5 8.5 4.5-4.5 4.5 4.5"/>
+                    <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+                  </svg>
+                </div>
+                <div class="dropzone-copy">
+                  <p class="dropzone-title">Drop a <code>.fig</code> file here</p>
+                  <p id="file-hint" class="hint">
+                    From Figma, use <strong>File → Save local copy…</strong> (up to 512&nbsp;MB).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  id="choose-file-btn"
+                  class="btn btn-secondary btn-compact btn-with-icon dropzone-choose"
+                  aria-describedby="file-hint file-error"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <path d="M14 2v6h6"/>
+                  </svg>
+                  <span>Choose file</span>
+                </button>
+              </div>
+
+              <div id="dropzone-selected" class="file-chip" hidden>
+                <div class="file-chip-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <path d="M14 2v6h6"/>
+                    <path d="M9 15h6"/>
+                  </svg>
+                </div>
+                <div class="file-chip-meta">
+                  <span id="selected-file-name" class="file-chip-name"></span>
+                  <span id="selected-file-size" class="file-chip-size"></span>
+                </div>
+                <div class="file-chip-actions">
+                  <button type="button" id="replace-file-btn" class="btn btn-ghost btn-compact">Replace</button>
+                  <button type="button" id="clear-file-btn" class="btn-icon" aria-label="Remove selected file" title="Remove selected file">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18 6 6 18"/>
+                      <path d="m6 6 12 12"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p id="file-error" class="field-error" hidden></p>
+          </div>
+
+          <div class="field-stack">
+            <div class="field">
+              <label for="project-id">Target project <span class="required-mark" aria-hidden="true">*</span></label>
+              <div class="select-wrap">
+                <select id="project-id" name="projectId" aria-describedby="project-hint project-error" required>
+                  <option value="">Loading projects…</option>
+                </select>
+                <svg class="select-chevron" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </div>
+              <span id="project-hint" class="hint">Select the team and project for the new Penpot file.</span>
+              <span id="project-error" class="field-error" hidden></span>
+            </div>
+
+            <div class="field">
+              <label for="file-name">Document name</label>
+              <input
+                type="text"
+                id="file-name"
+                name="fileName"
+                maxlength="250"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="name-hint"
+                placeholder="Defaults to the .fig filename"
+              >
+              <span id="name-hint" class="hint">Optional override—up to 250 characters.</span>
+            </div>
+
+            <div class="checkbox-row">
+              <input type="checkbox" id="keep-tokens" name="keepTokenBindings" checked>
+              <label for="keep-tokens">Preserve Figma variable &amp; token bindings</label>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="submit" id="import-btn" class="btn btn-primary btn-with-icon">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v12"/>
+                <path d="m7 10 5 5 5-5"/>
+                <path d="M5 20h14"/>
+              </svg>
+              <span>Import to Penpot</span>
+            </button>
+            <button type="button" id="check-btn" class="btn btn-secondary">Check compatibility</button>
+          </div>
+        </form>
+
+        <section id="progress-panel" class="surface progress-surface" hidden>
+          <div class="progress-header">
+            <span id="stage-label" class="stage-label">Preparing…</span>
+            <span id="stage-step" class="stage-step">Step 1 of 3</span>
+          </div>
+          <progress id="import-progress" max="100" aria-labelledby="stage-label"></progress>
+          <ol class="stages">
+            <li data-stage="parse">Parse &amp; decode Figma binary</li>
+            <li data-stage="convert">Convert layers &amp; validate .penpot v3</li>
+            <li data-stage="upload">Import archive into Penpot</li>
+          </ol>
+        </section>
+
+        <div id="live-status" class="visually-hidden" role="status" aria-live="polite"></div>
+        <div id="error-alert" class="surface banner-error" role="alert" hidden></div>
+
+        <section id="result-card" class="surface result-surface" hidden>
+          <div class="result-header">
+            <div class="result-title-block">
+              <span id="result-badge" class="badge badge-success">
+                <span class="badge-dot" aria-hidden="true"></span>
+                <span id="result-badge-text">Imported</span>
+              </span>
+              <h2 id="result-title">Conversion Report</h2>
+              <p id="result-meta" class="hint"></p>
+            </div>
+            <div class="result-cta">
+              <a id="open-file-link" href="/" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-with-icon" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                  <path d="M15 3h6v6"/>
+                  <path d="M10 14 21 3"/>
+                </svg>
+                <span>Open in Penpot</span>
+              </a>
+            </div>
+          </div>
+
+          <dl class="metrics">
+            <div class="metric">
+              <dt>Converted</dt>
+              <dd id="metric-converted">0</dd>
+            </div>
+            <div class="metric">
+              <dt>Approximated</dt>
+              <dd id="metric-approximated">0</dd>
+            </div>
+            <div class="metric">
+              <dt>Detected</dt>
+              <dd id="metric-detected">0</dd>
+            </div>
+            <div class="metric">
+              <dt>Skipped / Failed</dt>
+              <dd id="metric-skipped">0</dd>
+            </div>
+            <div class="metric">
+              <dt>Duration</dt>
+              <dd id="metric-duration">0 ms</dd>
+            </div>
+            <div class="metric">
+              <dt>Archive Size</dt>
+              <dd id="metric-size">0 KB</dd>
+            </div>
+          </dl>
+
+          <details id="report-details" class="report-details">
+            <summary id="report-summary">View warnings &amp; errors</summary>
+            <ul id="report-list" class="report-list"></ul>
+          </details>
+        </section>
+      </main>
+    </div>
   </body>
 </html>

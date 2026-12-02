@@ -3,9 +3,16 @@
 
   const form = document.getElementById("import-form");
   const dropzone = document.getElementById("dropzone");
+  const dropzoneEmpty = document.getElementById("dropzone-empty");
+  const dropzoneSelected = document.getElementById("dropzone-selected");
   const fileInput = document.getElementById("fig-file");
-  const selectedFileEl = document.getElementById("selected-file");
+  const chooseFileBtn = document.getElementById("choose-file-btn");
+  const replaceFileBtn = document.getElementById("replace-file-btn");
+  const selectedFileNameEl = document.getElementById("selected-file-name");
+  const selectedFileSizeEl = document.getElementById("selected-file-size");
+  const clearFileBtn = document.getElementById("clear-file-btn");
   const fileErrorEl = document.getElementById("file-error");
+
   const projectSelect = document.getElementById("project-id");
   const projectErrorEl = document.getElementById("project-error");
   const fileNameInput = document.getElementById("file-name");
@@ -16,6 +23,7 @@
   const retryAuthBtn = document.getElementById("retry-auth-btn");
   const authBanner = document.getElementById("auth-banner");
   const sessionBadge = document.getElementById("session-badge");
+  const sessionBadgeText = document.getElementById("session-badge-text");
 
   const progressPanel = document.getElementById("progress-panel");
   const stageLabel = document.getElementById("stage-label");
@@ -27,6 +35,7 @@
 
   const resultCard = document.getElementById("result-card");
   const resultBadge = document.getElementById("result-badge");
+  const resultBadgeText = document.getElementById("result-badge-text");
   const resultTitle = document.getElementById("result-title");
   const resultMeta = document.getElementById("result-meta");
   const openFileLink = document.getElementById("open-file-link");
@@ -40,11 +49,21 @@
   let stageTimer = null;
 
   function applyTheme(theme) {
+    let resolved = null;
     if (theme === "dark" || theme === "default") {
-      document.documentElement.setAttribute("data-theme", "dark");
+      resolved = "dark";
     } else if (theme === "light") {
-      document.documentElement.setAttribute("data-theme", "light");
+      resolved = "light";
     }
+    if (!resolved) return;
+
+    const root = document.documentElement;
+    if (root.getAttribute("data-theme") === resolved) return;
+
+    // Suppress transitions for one frame so surfaces switch theme in lockstep.
+    root.setAttribute("data-theme-switching", "");
+    root.setAttribute("data-theme", resolved);
+    requestAnimationFrame(() => root.removeAttribute("data-theme-switching"));
   }
 
   // Apply initial ?theme= from Penpot plugin iframe search or hash query parameters.
@@ -74,13 +93,15 @@
     return fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
   }
 
-  function setFieldError(inputEl, errorEl, message) {
+  function setFieldError(inputEl, errorEl, message, wrapperEl) {
     if (message) {
       inputEl.setAttribute("aria-invalid", "true");
+      if (wrapperEl) wrapperEl.setAttribute("data-invalid", "true");
       errorEl.textContent = message;
       errorEl.hidden = false;
     } else {
       inputEl.removeAttribute("aria-invalid");
+      if (wrapperEl) wrapperEl.removeAttribute("data-invalid");
       errorEl.textContent = "";
       errorEl.hidden = true;
     }
@@ -89,14 +110,25 @@
   function selectFile(file) {
     droppedFile = file || null;
     if (!file) {
-      selectedFileEl.hidden = true;
-      selectedFileEl.textContent = "";
+      fileInput.value = "";
+      dropzoneEmpty.hidden = false;
+      dropzoneSelected.hidden = true;
+      selectedFileNameEl.textContent = "";
+      selectedFileNameEl.removeAttribute("title");
+      selectedFileSizeEl.textContent = "";
+      if (fileNameInput.value.trim() === autoFilledName) {
+        fileNameInput.value = "";
+        autoFilledName = "";
+      }
       return;
     }
 
-    selectedFileEl.textContent = `${file.name} (${formatBytes(file.size)})`;
-    selectedFileEl.hidden = false;
-    setFieldError(fileInput, fileErrorEl, "");
+    selectedFileNameEl.textContent = file.name;
+    selectedFileNameEl.title = file.name;
+    selectedFileSizeEl.textContent = formatBytes(file.size);
+    dropzoneEmpty.hidden = true;
+    dropzoneSelected.hidden = false;
+    setFieldError(chooseFileBtn, fileErrorEl, "", dropzone);
 
     const current = fileNameInput.value.trim();
     if (!current || current === autoFilledName) {
@@ -108,7 +140,28 @@
 
   fileInput.addEventListener("change", () => {
     const chosen = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
-    selectFile(chosen);
+    if (chosen) {
+      selectFile(chosen);
+    }
+  });
+
+  function openFilePicker() {
+    if (busy) return;
+    fileInput.click();
+  }
+
+  chooseFileBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openFilePicker();
+  });
+
+  replaceFileBtn.addEventListener("click", openFilePicker);
+
+  dropzoneEmpty.addEventListener("click", openFilePicker);
+
+  clearFileBtn.addEventListener("click", () => {
+    selectFile(null);
+    chooseFileBtn.focus();
   });
 
   ["dragenter", "dragover"].forEach((evtName) => {
@@ -148,9 +201,13 @@
     }
   });
 
+  function setSessionBadge(variant, label) {
+    sessionBadge.className = `badge ${variant}`;
+    sessionBadgeText.textContent = label;
+  }
+
   async function loadProjects() {
-    sessionBadge.className = "badge badge-neutral";
-    sessionBadge.textContent = "Checking session…";
+    setSessionBadge("badge-neutral", "Checking session…");
 
     try {
       const res = await fetch("/fig-importer/api/projects", {
@@ -160,8 +217,7 @@
 
       if (res.status === 401 || res.status === 403) {
         authBanner.hidden = false;
-        sessionBadge.className = "badge badge-warn";
-        sessionBadge.textContent = "Sign in required";
+        setSessionBadge("badge-warn", "Sign in needed");
         populateProjects([]);
         return;
       }
@@ -172,12 +228,10 @@
       }
 
       authBanner.hidden = true;
-      sessionBadge.className = "badge badge-success";
-      sessionBadge.textContent = "Session ready";
+      setSessionBadge("badge-success", "Session ready");
       populateProjects(Array.isArray(data.projects) ? data.projects : []);
     } catch (err) {
-      sessionBadge.className = "badge badge-warn";
-      sessionBadge.textContent = "Offline";
+      setSessionBadge("badge-warn", "Offline");
       populateProjects([]);
       showError(err instanceof Error ? err.message : "Unable to load Penpot projects.");
     }
@@ -238,6 +292,9 @@
     importBtn.disabled = active;
     checkBtn.disabled = active;
     refreshProjectsBtn.disabled = active;
+    chooseFileBtn.disabled = active;
+    replaceFileBtn.disabled = active;
+    clearFileBtn.disabled = active;
     progressPanel.hidden = !active;
 
     if (!active) {
@@ -264,7 +321,7 @@
           ]
         : [
             { stage: "parse", label: "Uploading & decoding Figma file…", step: `Step 1 of ${totalSteps}` },
-            { stage: "convert", label: "Converting & checking compatibility…", step: `Step 2 of ${totalSteps}` },
+            { stage: "convert", label: "Checking .fig compatibility…", step: `Step 2 of ${totalSteps}` },
           ];
 
     function activateStage(index) {
@@ -305,7 +362,7 @@
     resultCard.hidden = false;
     if (mode === "import" && data.fileId && data.projectId) {
       resultBadge.className = "badge badge-success";
-      resultBadge.textContent = "Imported to Penpot";
+      resultBadgeText.textContent = "Imported";
       resultTitle.textContent = stripFigExtension(data.fileName || "Imported Design");
       resultMeta.textContent = `Validation: ${report.validation || "passed"} · Target Penpot ${report.targetPenpot || ""}`;
       openFileLink.href = `/#/workspace/${encodeURIComponent(data.projectId)}/${encodeURIComponent(data.fileId)}`;
@@ -313,7 +370,7 @@
       liveStatus.textContent = `Imported ${resultTitle.textContent} into Penpot.`;
     } else {
       resultBadge.className = "badge badge-neutral";
-      resultBadge.textContent = "Dry-Run Checked";
+      resultBadgeText.textContent = "Checked";
       resultTitle.textContent = stripFigExtension(data.fileName || "Compatibility Check");
       resultMeta.textContent = `Validation: ${report.validation || "passed"} · No Penpot file created`;
       openFileLink.hidden = true;
@@ -338,10 +395,16 @@
     for (const { entry, kindClass, label } of allNotes.slice(0, MAX_DISPLAYED_NOTES)) {
       const li = document.createElement("li");
       li.className = kindClass;
+
+      const tag = document.createElement("span");
+      tag.className = "report-tag";
+      tag.textContent = `${label}:`;
+      li.appendChild(tag);
+
       const desc = entry.description || entry.message || entry.code || "Notice";
       const reason = entry.reason ? ` — ${entry.reason}` : "";
-      const target = entry.element && entry.element.name ? ` [${entry.element.name}]` : "";
-      li.textContent = `${label}: ${desc}${reason}${target}`;
+      const target = entry.element && entry.element.name ? ` (${entry.element.name})` : "";
+      li.appendChild(document.createTextNode(`${desc}${reason}${target}`));
       reportList.appendChild(li);
     }
 
@@ -355,9 +418,10 @@
     const noteCount = allNotes.length;
     reportSummary.textContent =
       noteCount > 0
-        ? `View warnings & errors (${noteCount})`
-        : "No warnings or unsupported features reported";
-    reportDetails.open = errors.length > 0 || (noteCount > 0 && noteCount <= 12);
+        ? `Warnings & errors (${noteCount})`
+        : "No warnings or unsupported features";
+    reportDetails.open = errors.length > 0 || (noteCount > 0 && noteCount <= 8);
+    resultCard.scrollIntoView({ block: "nearest" });
   }
 
   async function submitAction(mode) {
@@ -365,13 +429,13 @@
 
     const file = getSelectedFile();
     if (!file) {
-      setFieldError(fileInput, fileErrorEl, "Choose or drop a .fig file first.");
-      fileInput.focus();
+      setFieldError(chooseFileBtn, fileErrorEl, "Choose or drop a .fig file first.", dropzone);
+      chooseFileBtn.focus();
       return;
     }
     if (!/\.fig$/i.test(file.name)) {
-      setFieldError(fileInput, fileErrorEl, "Only Figma local archive (.fig) files are supported.");
-      fileInput.focus();
+      setFieldError(chooseFileBtn, fileErrorEl, "Only Figma local archive (.fig) files are supported.", dropzone);
+      chooseFileBtn.focus();
       return;
     }
 
@@ -412,11 +476,11 @@
       }
 
       progressBar.value = 100;
+      setBusy(false, mode);
       renderResult(data, mode);
     } catch (err) {
-      showError(err instanceof Error ? err.message : "Conversion failed.");
-    } finally {
       setBusy(false, mode);
+      showError(err instanceof Error ? err.message : "Conversion failed.");
     }
   }
 
