@@ -1,6 +1,13 @@
 penpot.local {
 	tls internal
 	encode zstd gzip
-	reverse_proxy penpot-frontend:8080
-}
 
+	# Route converter sidecar endpoints under the same origin so browser plugins avoid CORS.
+	handle /fig-importer* {
+		reverse_proxy fig-importer:3030
+	}
+
+	handle {
+		reverse_proxy penpot-frontend:8080
+	}
+}

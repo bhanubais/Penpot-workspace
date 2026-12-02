@@ -3,11 +3,19 @@ volumes:
   caddy_config:
 
 services:
+  fig-importer:
+    build:
+      context: ./fig-importer
+    restart: always
+    networks:
+      - penpot
+
   caddy:
     image: caddy:2-alpine
     restart: always
     depends_on:
       - penpot-frontend
+      - fig-importer
     ports:
       - "80:80"
       - "443:443"
@@ -17,4 +25,3 @@ services:
       - caddy_config:/config
     networks:
       - penpot
-
