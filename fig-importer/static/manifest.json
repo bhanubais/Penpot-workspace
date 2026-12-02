@@ -1,0 +1,8 @@
+{
+  "name": "Figma Importer",
+  "description": "Convert and import Figma (.fig) files directly into your Penpot projects.",
+  "version": 2,
+  "code": "plugin.js",
+  "icon": "icon.svg",
+  "permissions": ["content:read"]
+}

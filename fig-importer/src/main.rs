@@ -5,7 +5,7 @@ use std::time::Instant;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Multipart, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -92,6 +92,14 @@ async fn main() {
     let state = AppState { penpot };
 
     let app = Router::new()
+        .route("/fig-importer", get(serve_index))
+        .route("/fig-importer/", get(serve_index))
+        .route("/fig-importer/index.html", get(serve_index))
+        .route("/fig-importer/styles.css", get(serve_styles))
+        .route("/fig-importer/app.js", get(serve_app_js))
+        .route("/fig-importer/manifest.json", get(serve_manifest))
+        .route("/fig-importer/plugin.js", get(serve_plugin_js))
+        .route("/fig-importer/icon.svg", get(serve_icon))
         .route("/fig-importer/health", get(health))
         .route("/fig-importer/api/projects", get(projects_handler))
         .route("/fig-importer/api/convert", post(convert_handler))
@@ -112,6 +120,45 @@ async fn main() {
 /// Liveness probe for Docker and Caddy.
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
+}
+
+fn static_asset(content_type: &'static str, body: &'static str) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            (header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, OPTIONS"),
+            (header::ACCESS_CONTROL_ALLOW_HEADERS, "Content-Type"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn serve_index() -> Response {
+    static_asset("text/html; charset=utf-8", include_str!("../static/index.html"))
+}
+
+async fn serve_styles() -> Response {
+    static_asset("text/css; charset=utf-8", include_str!("../static/styles.css"))
+}
+
+async fn serve_app_js() -> Response {
+    static_asset("application/javascript; charset=utf-8", include_str!("../static/app.js"))
+}
+
+async fn serve_manifest() -> Response {
+    static_asset("application/json; charset=utf-8", include_str!("../static/manifest.json"))
+}
+
+async fn serve_plugin_js() -> Response {
+    static_asset("application/javascript; charset=utf-8", include_str!("../static/plugin.js"))
+}
+
+async fn serve_icon() -> Response {
+    static_asset("image/svg+xml", include_str!("../static/icon.svg"))
 }
 
 /// Lists active Penpot projects the signed-in user can import into.

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Figma Importer | Penpot</title>
+    <link rel="icon" type="image/svg+xml" href="/fig-importer/icon.svg">
+    <link rel="stylesheet" href="/fig-importer/styles.css">
+    <script src="/fig-importer/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img src="/fig-importer/icon.svg" alt="" width="32" height="32" class="brand-icon">
+        <div>
+          <h1>Figma Importer</h1>
+          <p class="subtitle">Import <code>.fig</code> files directly into Penpot</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="session-badge" class="badge badge-neutral">Checking session…</span>
+        <button type="button" id="refresh-projects-btn" class="btn-ghost" title="Reload projects">
+          Refresh
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <section id="auth-banner" class="card banner-warning" hidden>
+        <h2>Sign in to Penpot required</h2>
+        <p>
+          Open Penpot in this browser and sign in to your account so projects can be loaded.
+          Dry-run compatibility checks still work without signing in.
+        </p>
+        <div class="banner-actions">
+          <a href="/" target="_blank" rel="noopener noreferrer" class="btn-secondary">Open Penpot</a>
+          <button type="button" id="retry-auth-btn" class="btn-primary">Retry Session</button>
+        </div>
+      </section>
+
+      <form id="import-form" class="card form-card" novalidate>
+        <div id="dropzone" class="dropzone">
+          <input
+            type="file"
+            id="fig-file"
+            name="file"
+            accept=".fig"
+            class="visually-hidden"
+            aria-describedby="file-hint file-error"
+            required
+          >
+          <div class="dropzone-body">
+            <svg aria-hidden="true" viewBox="0 0 24 24" class="dropzone-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 16V4"/>
+              <path d="m7 9 5-5 5 5"/>
+              <path d="M20 16v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"/>
+            </svg>
+            <p class="dropzone-title">Drop a <code>.fig</code> file here</p>
+            <p id="file-hint" class="hint">
+              Export from Figma via <strong>File → Save local copy…</strong> (up to 512 MB)
+            </p>
+            <label for="fig-file" class="btn-secondary dropzone-btn">Choose .fig file</label>
+            <p id="selected-file" class="selected-file" hidden></p>
+          </div>
+        </div>
+        <p id="file-error" class="field-error" hidden></p>
+
+        <div class="field">
+          <label for="project-id">Target Penpot project <span aria-hidden="true">*</span></label>
+          <select id="project-id" name="projectId" aria-describedby="project-hint project-error" required>
+            <option value="">Loading projects…</option>
+          </select>
+          <span id="project-hint" class="hint">Choose which team and project will receive the imported file.</span>
+          <span id="project-error" class="field-error" hidden></span>
+        </div>
+
+        <div class="field">
+          <label for="file-name">Penpot file name</label>
+          <input
+            type="text"
+            id="file-name"
+            name="fileName"
+            maxlength="250"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby="name-hint"
+            placeholder="Derived from .fig filename"
+          >
+          <span id="name-hint" class="hint">Optional override (up to 250 characters).</span>
+        </div>
+
+        <div class="checkbox-row">
+          <input type="checkbox" id="keep-tokens" name="keepTokenBindings" checked>
+          <label for="keep-tokens">Preserve variable &amp; design token bindings</label>
+        </div>
+
+        <div class="actions">
+          <button type="submit" id="import-btn" class="btn-primary">Import to Penpot</button>
+          <button type="button" id="check-btn" class="btn-secondary">Check Compatibility</button>
+        </div>
+      </form>
+
+      <section id="progress-panel" class="card progress-card" hidden>
+        <div class="progress-header">
+          <span id="stage-label" class="stage-label">Preparing…</span>
+          <span id="stage-step" class="stage-step">Step 1 of 3</span>
+        </div>
+        <progress id="import-progress" max="100" aria-labelledby="stage-label"></progress>
+        <ol class="stages">
+          <li data-stage="parse">Parse &amp; decode Figma binary</li>
+          <li data-stage="convert">Convert nodes &amp; validate .penpot v3</li>
+          <li data-stage="upload">Import into Penpot project</li>
+        </ol>
+      </section>
+
+      <div id="live-status" class="visually-hidden" role="status" aria-live="polite"></div>
+      <div id="error-alert" class="card banner-error" role="alert" hidden></div>
+
+      <section id="result-card" class="card result-card" hidden>
+        <div class="result-header">
+          <div>
+            <span id="result-badge" class="badge badge-success">Imported</span>
+            <h2 id="result-title">Conversion Report</h2>
+            <p id="result-meta" class="hint"></p>
+          </div>
+          <a id="open-file-link" href="/" target="_blank" rel="noopener noreferrer" class="btn-primary" hidden>
+            Open in Penpot
+          </a>
+        </div>
+
+        <dl class="metrics">
+          <div class="metric">
+            <dt>Converted</dt>
+            <dd id="metric-converted">0</dd>
+          </div>
+          <div class="metric">
+            <dt>Detected</dt>
+            <dd id="metric-detected">0</dd>
+          </div>
+          <div class="metric">
+            <dt>Skipped</dt>
+            <dd id="metric-skipped">0</dd>
+          </div>
+          <div class="metric">
+            <dt>Unsupported</dt>
+            <dd id="metric-unsupported">0</dd>
+          </div>
+          <div class="metric">
+            <dt>Duration</dt>
+            <dd id="metric-duration">0 ms</dd>
+          </div>
+          <div class="metric">
+            <dt>Archive Size</dt>
+            <dd id="metric-size">0 KB</dd>
+          </div>
+        </dl>
+
+        <details id="report-details" class="report-details">
+          <summary id="report-summary">View detailed notes &amp; warnings</summary>
+          <ul id="report-list" class="report-list"></ul>
+        </details>
+      </section>
+    </main>
+  </body>
+</html>

@@ -4,6 +4,7 @@ WORKDIR /app
 
 COPY Cargo.toml ./
 COPY src ./src
+COPY static ./static
 
 RUN cargo build --release
 
