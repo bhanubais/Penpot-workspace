@@ -1,23 +1,38 @@
+mod penpot;
+
 use std::time::Instant;
 
 use axum::{
-    extract::{DefaultBodyLimit, Multipart},
-    http::StatusCode,
+    Json, Router,
+    extract::{DefaultBodyLimit, Multipart, State},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
 use conversion_core::ConvertOptions;
 use conversion_report::{FileReport, ReportCollector, ValidationState};
+use penpot::{PenpotAuth, PenpotClient, ProjectSummary};
 use serde::Serialize;
 
-/// Allow real-world .fig uploads (Axum's default multipart limit is 2 MiB).
+/// Allow real-world `.fig` uploads (Axum's default multipart limit is 2 MiB).
 const MAX_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
+
+#[derive(Clone)]
+struct AppState {
+    penpot: PenpotClient,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HealthResponse {
     status: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectsResponse {
+    ok: bool,
+    projects: Vec<ProjectSummary>,
 }
 
 #[derive(Serialize)]
@@ -31,9 +46,33 @@ struct ConvertResponse {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ImportResponse {
+    ok: bool,
+    file_id: String,
+    file_ids: Vec<String>,
+    project_id: String,
+    file_name: String,
+    penpot_bytes: usize,
+    report: FileReport,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ErrorResponse {
     ok: bool,
     error: String,
+}
+
+struct FigUpload {
+    file_name: String,
+    file_bytes: Vec<u8>,
+    keep_token_bindings: bool,
+    project_id: Option<String>,
+}
+
+struct ConvertOutput {
+    archive_bytes: Vec<u8>,
+    report: FileReport,
 }
 
 fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
@@ -49,9 +88,15 @@ fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
 
 #[tokio::main]
 async fn main() {
+    let penpot = PenpotClient::from_env().expect("failed to configure Penpot backend client");
+    let state = AppState { penpot };
+
     let app = Router::new()
         .route("/fig-importer/health", get(health))
+        .route("/fig-importer/api/projects", get(projects_handler))
         .route("/fig-importer/api/convert", post(convert_handler))
+        .route("/fig-importer/api/import", post(import_handler))
+        .with_state(state)
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES));
 
     let addr = "0.0.0.0:3030";
@@ -69,25 +114,133 @@ async fn health() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
 }
 
+/// Lists active Penpot projects the signed-in user can import into.
+async fn projects_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let auth = match PenpotAuth::from_headers(&headers) {
+        Ok(auth) => auth,
+        Err(err) => return error_response(err.status, err.message),
+    };
+
+    match state.penpot.list_projects(&auth).await {
+        Ok(projects) => (StatusCode::OK, Json(ProjectsResponse { ok: true, projects })).into_response(),
+        Err(err) => error_response(err.status, err.message),
+    }
+}
+
 /// Parses a multipart `.fig` upload, converts it to `.penpot` v3, and returns the report.
-async fn convert_handler(mut multipart: Multipart) -> Response {
-    let mut file_name = String::from("design.fig");
+async fn convert_handler(multipart: Multipart) -> Response {
+    let upload = match parse_fig_upload(multipart, false).await {
+        Ok(upload) => upload,
+        Err(resp) => return resp,
+    };
+
+    let file_name = upload.file_name.clone();
+    let converted = match run_conversion(upload).await {
+        Ok(out) => out,
+        Err(resp) => return resp,
+    };
+
+    (
+        StatusCode::OK,
+        Json(ConvertResponse {
+            ok: true,
+            file_name,
+            penpot_bytes: converted.archive_bytes.len(),
+            report: converted.report,
+        }),
+    )
+        .into_response()
+}
+
+/// Converts a `.fig` upload to `.penpot` v3 and imports it directly into a Penpot project.
+async fn import_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> Response {
+    // Reject unauthenticated callers before spending CPU decoding `.fig` geometry.
+    let auth = match PenpotAuth::from_headers(&headers) {
+        Ok(auth) => auth,
+        Err(err) => return error_response(err.status, err.message),
+    };
+
+    let upload = match parse_fig_upload(multipart, true).await {
+        Ok(upload) => upload,
+        Err(resp) => return resp,
+    };
+
+    let project_id = upload.project_id.clone().unwrap_or_default();
+    let file_name = upload.file_name.clone();
+    let converted = match run_conversion(upload).await {
+        Ok(out) => out,
+        Err(resp) => return resp,
+    };
+    let penpot_bytes = converted.archive_bytes.len();
+
+    match state
+        .penpot
+        .import_binfile(&auth, &project_id, &file_name, converted.archive_bytes)
+        .await
+    {
+        Ok(file_ids) => {
+            let file_id = file_ids[0].clone();
+            (
+                StatusCode::OK,
+                Json(ImportResponse {
+                    ok: true,
+                    file_id,
+                    file_ids,
+                    project_id,
+                    file_name,
+                    penpot_bytes,
+                    report: converted.report,
+                }),
+            )
+                .into_response()
+        }
+        Err(err) => error_response(err.status, err.message),
+    }
+}
+
+async fn parse_fig_upload(
+    mut multipart: Multipart,
+    require_project_id: bool,
+) -> Result<FigUpload, Response> {
+    let mut uploaded_name: Option<String> = None;
+    let mut override_name: Option<String> = None;
     let mut file_bytes: Option<Vec<u8>> = None;
     let mut keep_token_bindings = true;
+    let mut project_id: Option<String> = None;
 
     while let Ok(Some(field)) = multipart.next_field().await {
         match field.name() {
             Some("file") => {
-                if let Some(name) = field.file_name().filter(|n| !n.is_empty()) {
-                    file_name = name.to_owned();
+                if let Some(name) = field.file_name().filter(|n| !n.trim().is_empty()) {
+                    uploaded_name = Some(name.to_owned());
                 }
                 match field.bytes().await {
                     Ok(bytes) => file_bytes = Some(bytes.to_vec()),
                     Err(err) => {
-                        return error_response(
+                        return Err(error_response(
                             StatusCode::BAD_REQUEST,
                             format!("failed reading uploaded file: {err}"),
-                        );
+                        ));
+                    }
+                }
+            }
+            Some("fileName") => {
+                if let Ok(val) = field.text().await {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        override_name = Some(trimmed.to_owned());
+                    }
+                }
+            }
+            Some("projectId") => {
+                if let Ok(val) = field.text().await {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        project_id = Some(trimmed.to_owned());
                     }
                 }
             }
@@ -100,22 +253,50 @@ async fn convert_handler(mut multipart: Multipart) -> Response {
         }
     }
 
-    let Some(bytes) = file_bytes else {
-        return error_response(StatusCode::BAD_REQUEST, "missing multipart field 'file'");
+    let Some(file_bytes) = file_bytes else {
+        return Err(error_response(
+            StatusCode::BAD_REQUEST,
+            "missing multipart field 'file'",
+        ));
     };
 
+    if require_project_id && project_id.is_none() {
+        return Err(error_response(
+            StatusCode::BAD_REQUEST,
+            "missing multipart field 'projectId'",
+        ));
+    }
+
+    let file_name = override_name
+        .or(uploaded_name)
+        .unwrap_or_else(|| String::from("design.fig"));
+
+    Ok(FigUpload {
+        file_name,
+        file_bytes,
+        keep_token_bindings,
+        project_id,
+    })
+}
+
+async fn run_conversion(upload: FigUpload) -> Result<ConvertOutput, Response> {
     // Offload synchronous Kiwi decoding, conversion, and ZIP compression off Tokio worker threads.
-    let result =
-        tokio::task::spawn_blocking(move || convert_bytes(&file_name, &bytes, keep_token_bindings))
-            .await;
+    let result = tokio::task::spawn_blocking(move || {
+        convert_bytes(
+            &upload.file_name,
+            &upload.file_bytes,
+            upload.keep_token_bindings,
+        )
+    })
+    .await;
 
     match result {
-        Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
-        Ok(Err(err)) => error_response(StatusCode::UNPROCESSABLE_ENTITY, err),
-        Err(err) => error_response(
+        Ok(Ok(out)) => Ok(out),
+        Ok(Err(err)) => Err(error_response(StatusCode::UNPROCESSABLE_ENTITY, err)),
+        Err(err) => Err(error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("conversion worker panicked: {err}"),
-        ),
+        )),
     }
 }
 
@@ -124,7 +305,7 @@ fn convert_bytes(
     file_name: &str,
     bytes: &[u8],
     keep_token_bindings: bool,
-) -> Result<ConvertResponse, String> {
+) -> Result<ConvertOutput, String> {
     let started = Instant::now();
     let limits = fig_reader::Limits::default();
     let document = fig_reader::read_fig_bytes(file_name, bytes, &limits)
@@ -152,10 +333,8 @@ fn convert_bytes(
         penpot_writer::TARGET_PENPOT,
     );
 
-    Ok(ConvertResponse {
-        ok: true,
-        file_name: file_name.to_owned(),
-        penpot_bytes: archive_bytes.len(),
+    Ok(ConvertOutput {
+        archive_bytes,
         report,
     })
 }
