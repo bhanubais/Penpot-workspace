@@ -240,3 +240,64 @@ certutil -addstore -f "ROOT" "G:\penpot\caddy-root.crt"
    ```bash
    docker compose -p penpot up -d --force-recreate
    ```
+
+
+---
+
+## Built-in Figma (`.fig`) Importer
+
+This stack includes **`fig-importer`**, an internal Rust sidecar built on [Figma2Penpot](https://github.com/danialshirali16/Figma2Penpot) that converts local Figma archives (`.fig`) directly into `.penpot` v3 files and imports them into your self-hosted Penpot instance—without leaving `https://penpot.local` or configuring external API tokens.
+
+### How It Works
+
+1. **Same-Origin Reverse Proxy ([`Caddyfile`](Caddyfile)):** Caddy routes `/fig-importer*` to the `fig-importer` container (`port 3030`) and everything else to `penpot-frontend`. Because both live under `https://penpot.local`, your active Penpot `auth-token` session cookie works automatically.
+2. **In-Memory Conversion ([`fig-importer/src/main.rs`](fig-importer/src/main.rs)):** `fig-importer` parses the uploaded `.fig` binary (`fig-reader`), translates pages, layers, styles, components, and variables (`conversion-core`), builds and validates a `.penpot` v3 ZIP archive (`penpot-writer`), and generates a diagnostic `conversion-report`.
+3. **Direct Backend Import ([`fig-importer/src/penpot.rs`](fig-importer/src/penpot.rs)):** Over the internal `penpot` Docker network (`http://penpot-backend:6060`), `fig-importer` lists your editable projects (`get-teams` / `get-projects`) and streams the validated `.penpot` archive to Penpot's `import-binfile` SSE endpoint, returning the new `fileId` and conversion report.
+
+---
+
+### Usage
+
+First, export your design from Figma via **File -> Save local copy…** to get a `.fig` file.
+
+#### Option 1: Directly Inside the Penpot Editor (Recommended)
+
+1. Open any file in `https://penpot.local` and open **Plugins** (`Ctrl+Alt+P` or the Plugins menu).
+2. Enter the local plugin manifest URL and install it:
+   ```text
+   https://penpot.local/fig-importer/manifest.json
+   ```
+3. Launch **Figma Importer** (the modal automatically matches Penpot's light/dark theme).
+4. Drop your `.fig` file, pick the target team/project, optionally customize the document name or token-binding option, and click **Import to Penpot**.
+5. Review the conversion metrics/warnings and click **Open in Penpot** to open the imported file immediately.
+
+#### Option 2: Standalone Browser Page
+
+While signed in to `https://penpot.local`, visit **`https://penpot.local/fig-importer/`** in any browser tab. You can either:
+* **Import to Penpot:** Converts the `.fig` file and creates the document in your selected project.
+* **Check Compatibility:** Runs a dry-run conversion (`/fig-importer/api/convert`) to inspect layer counts and unsupported/warning notes without creating a file.
+
+---
+
+### `fig-importer` Endpoints & Limits
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /fig-importer/` | Serves the interactive importer UI |
+| `GET /fig-importer/manifest.json` | Penpot Plugin v2 manifest (`plugin.js` + `icon.svg`) |
+| `GET /fig-importer/health` | Service liveness check (`{"status":"ok"}`) |
+| `GET /fig-importer/api/projects` | Lists editable Penpot projects for the signed-in session |
+| `POST /fig-importer/api/convert` | Dry-run `.fig` conversion & compatibility report (no Penpot write) |
+| `POST /fig-importer/api/import` | Converts `.fig` and imports `.penpot` v3 into the selected `projectId` |
+
+* **Max Upload Size:** `512 MiB` per `.fig` upload.
+* **Environment Variables:** `PENPOT_BACKEND_URL` (defaults to `http://penpot-backend:6060` inside Docker Compose).
+* **Rebuild / Update Sidecar:**
+  ```bash
+  docker compose -p penpot up -d --build fig-importer
+  ```
+* **Run `fig-importer` Unit Tests:**
+  ```bash
+  docker run --rm -v /mnt/g/penpot/fig-importer:/src:ro -w /tmp rust:1-trixie \
+    bash -c 'cp -r /src /tmp/build && cd /tmp/build && cargo test'
+  ```
