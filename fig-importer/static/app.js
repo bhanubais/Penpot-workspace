@@ -43,6 +43,10 @@
   const reportSummary = document.getElementById("report-summary");
   const reportList = document.getElementById("report-list");
 
+  const projectFilesSection = document.getElementById("project-files-section");
+  const projectFilesSummary = document.getElementById("project-files-summary");
+  const projectFilesList = document.getElementById("project-files-list");
+
   let droppedFile = null;
   let autoFilledName = "";
   let busy = false;
@@ -193,6 +197,7 @@
     } catch {
       // Ignore storage restrictions.
     }
+    loadProjectFiles(projectSelect.value);
   });
 
   projectSelect.addEventListener("blur", () => {
@@ -285,6 +290,74 @@
 
     projectSelect.value = preferredId || projects[0].id;
     setFieldError(projectSelect, projectErrorEl, "");
+    loadProjectFiles(projectSelect.value);
+  }
+
+  async function loadProjectFiles(projectId) {
+    if (!projectId) {
+      projectFilesSection.hidden = true;
+      projectFilesList.textContent = "";
+      return;
+    }
+
+    try {
+      const res = await fetch(`/fig-importer/api/files?projectId=${encodeURIComponent(projectId)}`, {
+        credentials: "include",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.ok || !Array.isArray(data.files)) return;
+
+      projectFilesSection.hidden = false;
+      projectFilesSummary.textContent = `Files in project (${data.files.length})`;
+      projectFilesList.textContent = "";
+
+      if (data.files.length === 0) {
+        const empty = document.createElement("li");
+        empty.className = "hint";
+        empty.textContent = "No files in this project yet. Imported .fig files will appear here.";
+        projectFilesList.appendChild(empty);
+        return;
+      }
+
+      const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+      for (const f of data.files) {
+        const li = document.createElement("li");
+        li.className = "files-row";
+
+        const meta = document.createElement("div");
+        meta.className = "files-row-meta";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "files-row-name";
+        nameEl.textContent = f.name || "Untitled";
+        meta.appendChild(nameEl);
+
+        if (f.modifiedAt) {
+          const parsed = new Date(f.modifiedAt);
+          if (!Number.isNaN(parsed.valueOf())) {
+            const dateEl = document.createElement("span");
+            dateEl.className = "files-row-date";
+            dateEl.textContent = `Updated ${dateFmt.format(parsed)}`;
+            meta.appendChild(dateEl);
+          }
+        }
+
+        const openLink = document.createElement("a");
+        openLink.className = "btn btn-secondary btn-compact";
+        openLink.href = `/#/workspace/${encodeURIComponent(projectId)}/${encodeURIComponent(f.id)}`;
+        openLink.target = "_blank";
+        openLink.rel = "noopener noreferrer";
+        openLink.textContent = "Open";
+
+        li.appendChild(meta);
+        li.appendChild(openLink);
+        projectFilesList.appendChild(li);
+      }
+    } catch {
+      // Non-critical list; keep importer usable if listing fails.
+    }
   }
 
   function setBusy(active, mode) {
@@ -478,6 +551,9 @@
       progressBar.value = 100;
       setBusy(false, mode);
       renderResult(data, mode);
+      if (mode === "import" && data.projectId) {
+        loadProjectFiles(data.projectId);
+      }
     } catch (err) {
       setBusy(false, mode);
       showError(err instanceof Error ? err.message : "Conversion failed.");

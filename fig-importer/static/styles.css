@@ -839,3 +839,52 @@ progress:indeterminate {
   font-weight: 700;
   margin-inline-end: 6px;
 }
+
+.files-details summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 0;
+}
+
+.files-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 170px;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+
+.files-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-inner);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+}
+
+.files-row-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.files-row-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.files-row-date {
+  font-size: 0.72rem;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}

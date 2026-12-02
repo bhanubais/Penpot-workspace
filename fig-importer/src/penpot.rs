@@ -114,6 +114,19 @@ struct RawProject {
     deleted_at: Option<Value>,
 }
 
+/// File entry inside a Penpot project so the plugin can list previously imported designs.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSummary {
+    pub id: String,
+    pub name: String,
+    pub project_id: String,
+    #[serde(default)]
+    pub modified_at: String,
+    #[serde(default)]
+    pub is_shared: bool,
+}
+
 /// Client for Penpot's internal HTTP RPC endpoints (`http://penpot-backend:6060`).
 #[derive(Clone)]
 pub struct PenpotClient {
@@ -174,6 +187,19 @@ impl PenpotClient {
         }
 
         Ok(projects_out)
+    }
+
+    /// Lists files inside a specific Penpot project, sorted newest-modified first.
+    pub async fn list_project_files(
+        &self,
+        auth: &PenpotAuth,
+        project_id: &str,
+    ) -> Result<Vec<FileSummary>, PenpotError> {
+        let mut files: Vec<FileSummary> = self
+            .post_json(auth, "get-project-files", json!({ "projectId": project_id }))
+            .await?;
+        files.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+        Ok(files)
     }
 
     /// Uploads a validated `.penpot` v3 archive to `import-binfile` and extracts imported file IDs.

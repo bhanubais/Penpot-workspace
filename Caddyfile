@@ -1,6 +1,14 @@
+{
+	# Disable HTTP/3 (h3) so browsers never stall trying UDP/443 when Docker only publishes TCP 443.
+	servers {
+		protocols h1 h2
+	}
+}
+
 penpot.local {
 	tls internal
 	encode zstd gzip
+	header -Alt-Svc
 
 	# Route converter sidecar endpoints under the same origin so browser plugins avoid CORS.
 	handle /fig-importer* {

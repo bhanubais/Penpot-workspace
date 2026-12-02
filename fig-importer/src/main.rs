@@ -4,15 +4,15 @@ use std::time::Instant;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Multipart, State},
+    extract::{DefaultBodyLimit, Multipart, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use conversion_core::ConvertOptions;
 use conversion_report::{FileReport, ReportCollector, ValidationState};
-use penpot::{PenpotAuth, PenpotClient, ProjectSummary};
-use serde::Serialize;
+use penpot::{FileSummary, PenpotAuth, PenpotClient, ProjectSummary};
+use serde::{Deserialize, Serialize};
 
 /// Allow real-world `.fig` uploads (Axum's default multipart limit is 2 MiB).
 const MAX_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
@@ -33,6 +33,19 @@ struct HealthResponse {
 struct ProjectsResponse {
     ok: bool,
     projects: Vec<ProjectSummary>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilesQuery {
+    project_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FilesResponse {
+    ok: bool,
+    files: Vec<FileSummary>,
 }
 
 #[derive(Serialize)]
@@ -102,6 +115,7 @@ async fn main() {
         .route("/fig-importer/icon.svg", get(serve_icon))
         .route("/fig-importer/health", get(health))
         .route("/fig-importer/api/projects", get(projects_handler))
+        .route("/fig-importer/api/files", get(files_handler))
         .route("/fig-importer/api/convert", post(convert_handler))
         .route("/fig-importer/api/import", post(import_handler))
         .with_state(state)
@@ -170,6 +184,27 @@ async fn projects_handler(State(state): State<AppState>, headers: HeaderMap) -> 
 
     match state.penpot.list_projects(&auth).await {
         Ok(projects) => (StatusCode::OK, Json(ProjectsResponse { ok: true, projects })).into_response(),
+        Err(err) => error_response(err.status, err.message),
+    }
+}
+
+/// Lists existing Penpot files inside the requested project for quick reopening.
+async fn files_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<FilesQuery>,
+) -> Response {
+    let project_id = query.project_id.trim();
+    if project_id.is_empty() {
+        return error_response(StatusCode::BAD_REQUEST, "missing query parameter 'projectId'");
+    }
+    let auth = match PenpotAuth::from_headers(&headers) {
+        Ok(auth) => auth,
+        Err(err) => return error_response(err.status, err.message),
+    };
+
+    match state.penpot.list_project_files(&auth, project_id).await {
+        Ok(files) => (StatusCode::OK, Json(FilesResponse { ok: true, files })).into_response(),
         Err(err) => error_response(err.status, err.message),
     }
 }

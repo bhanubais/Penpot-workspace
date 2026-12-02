@@ -1,7 +1,7 @@
 // Penpot plugin entrypoint executed inside Penpot's SES plugin sandbox.
 penpot.ui.open("Figma Importer", `?theme=${penpot.theme}`, {
   width: 440,
-  height: 580,
+  height: 620,
 });
 
 // Keep the embedded importer UI synchronized when the user switches Penpot's theme.
